@@ -1,6 +1,11 @@
 cmake_minimum_required(VERSION 3.8)
 project(MY_teleop_key_control)
 
+# Default to C++17
+if(NOT CMAKE_CXX_STANDARD)
+  set(CMAKE_CXX_STANDARD 17)
+endif()
+
 if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
   add_compile_options(-Wall -Wextra -Wpedantic)
 endif()
@@ -9,6 +14,22 @@ endif()
 find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(geometry_msgs REQUIRED)
+
+# Add executable for teleop_key_control
+add_executable(teleop_key_control 
+  src/peripherals/peripherals/peripherals.cpp
+)
+
+# Link libraries
+target_link_libraries(teleop_key_control
+  ${rclcpp_LIBRARIES}
+  ${geometry_msgs_LIBRARIES}
+)
+
+# Install target
+install(TARGETS teleop_key_control
+  DESTINATION lib/${PROJECT_NAME}
+)
 
 if(BUILD_TESTING)
   find_package(ament_lint_auto REQUIRED)
