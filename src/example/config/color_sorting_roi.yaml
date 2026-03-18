@@ -1,0 +1,7 @@
+/**:
+  ros__parameters:
+    roi:
+      x_max: 318
+      x_min: 298
+      y_max: 314
+      y_min: 294
