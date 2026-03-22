@@ -20,10 +20,10 @@ add_executable(teleop_key_control
   src/peripherals/peripherals/peripherals.cpp
 )
 
-# Link libraries
-target_link_libraries(teleop_key_control
-  ${rclcpp_LIBRARIES}
-  ${geometry_msgs_LIBRARIES}
+# Add dependencies (this handles include directories and linking automatically)
+ament_target_dependencies(teleop_key_control
+  rclcpp
+  geometry_msgs
 )
 
 # Install target
