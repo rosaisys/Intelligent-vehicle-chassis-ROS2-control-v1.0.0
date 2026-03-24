@@ -4,9 +4,7 @@
             "name": "Linux",
             "includePath": [
                 "${workspaceFolder}/**",
-                "/opt/ros/jazzy/include/**",
-                "/opt/ros/jazzy/include/rclcpp/**",
-                "/home/crf/Qt/6.10.1/gcc_64/include/**"
+                "/opt/ros/humble/include/**"
             ],
             "defines": [],
             "cStandard": "c17",

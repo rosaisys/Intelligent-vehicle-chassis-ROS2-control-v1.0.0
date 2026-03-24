@@ -31,7 +31,26 @@ def update_globals(module):
 
     
 def get_typerc():
-    with open("/home/ubuntu/ros2_ws/.typerc", "r") as f:
+    import os
+    # 尝试多个可能的路径
+    possible_paths = [
+        "/home/ubuntu/ros2_ws/.typerc",
+        os.path.join(os.path.expanduser("~"), "ros2_ws/.typerc"),
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../.typerc"),
+        "/mnt/e/AROS2资料分享/ros2智能车学习资料/ros2_ws-main/ros2_ws/.typerc"
+    ]
+    
+    typerc_path = None
+    for path in possible_paths:
+        if os.path.exists(path):
+            typerc_path = path
+            break
+    
+    if typerc_path is None:
+        # 如果都找不到，使用默认值
+        return "JetRover_Mecanum", "1.0"
+    
+    with open(typerc_path, "r") as f:
         data = f.read()
         machine = re.findall(r'export MACHINE_TYPE.*?\n', data)[0].split('=')[1].replace('\n', '')
         
@@ -75,4 +94,3 @@ if __name__ == "__main__":
         print(WIFI_AP_SSID)
         if msg == "LOBOT_NET_DISCOVER":
             udpServer.sendto(bytes(robot_type +":" + sn + "\n", encoding='utf-8'), addr)
-

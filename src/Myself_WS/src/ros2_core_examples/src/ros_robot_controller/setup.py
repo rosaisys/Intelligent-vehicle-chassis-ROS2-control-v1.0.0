@@ -2,7 +2,7 @@ import os
 from glob import glob
 from setuptools import setup
 
-package_name = 'ros_robot_controller'
+package_name = 'ros_robot_controller_example'
 
 setup(
     name=package_name,
@@ -22,7 +22,7 @@ setup(
     tests_require=['pytest'],
     entry_points={
         'console_scripts': [
-            'ros_robot_controller = ros_robot_controller.ros_robot_controller_node:main',
+            'ros_robot_controller_example = ros_robot_controller_example.ros_robot_controller_node:main',
         ],
     },
 )
