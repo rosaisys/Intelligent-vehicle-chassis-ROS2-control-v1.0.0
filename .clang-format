@@ -1,0 +1,74 @@
+# 优化后的 .clang-format 配置
+# 基于 Google 风格，针对 ROS2 C++ 项目和现代 C++ 特性优化
+Language: Cpp
+BasedOnStyle: Google
+
+# 缩进设置
+IndentWidth: 4
+TabWidth: 4
+UseTab: Never
+ContinuationIndentWidth: 4
+
+# 行宽设置
+ColumnLimit: 120  # 适合现代宽屏显示器，比默认80更宽松
+
+# 访问修饰符
+AccessModifierOffset: -2  # 访问修饰符缩进
+
+# 指针和对齐
+PointerAlignment: Left  # 指针在左边：int* ptr
+ReferenceAlignment: Pointer  # 引用对齐方式与指针一致
+
+# 大括号风格
+BreakBeforeBraces: Attach  # 大括号附加在上一行
+
+# 短语句/函数控制
+AllowShortIfStatementsOnASingleLine: WithoutElse  # 允许短if语句在一行（不含else）
+AllowShortFunctionsOnASingleLine: InlineOnly  # 只允许内联函数在一行
+AllowShortLambdasOnASingleLine: All  # 允许短lambda在一行（支持现代C++）
+AllowShortLoopsOnASingleLine: true  # 允许短循环在一行
+AllowShortEnumsOnASingleLine: true  # 允许短枚举在一行
+
+# 包含文件排序
+SortIncludes: true
+SortUsingDeclarations: true  # 排序using声明
+
+# 命名空间
+FixNamespaceComments: true
+CompactNamespaces: false  # 不压缩命名空间，保持清晰
+NamespaceIndentation: None  # 命名空间不额外缩进
+
+# 构造函数初始化列表
+BreakConstructorInitializers: BeforeColon  # 构造函数初始化列表在冒号前换行
+ConstructorInitializerIndentWidth: 4  # 构造函数初始化列表缩进
+
+# 对齐选项（提高代码可读性）
+AlignConsecutiveAssignments: 
+  Enabled: true  # 对齐连续赋值
+  AcrossEmptyLines: true
+AlignConsecutiveDeclarations: 
+  Enabled: true  # 对齐连续声明
+  AcrossEmptyLines: true
+AlignTrailingComments: true  # 对齐尾部注释
+AlignAfterOpenBracket: Align  # 对齐开括号后的内容
+AlignOperands: Align  # 对齐操作数
+
+# 模板和概念（C++20支持）
+AlwaysBreakTemplateDeclarations: Yes  # 模板声明总是换行
+BreakBeforeConceptDeclarations: Always  # 概念声明前换行
+
+# 空格设置
+SpaceBeforeParens: ControlStatements  # 控制语句前加空格
+SpaceBeforeCtorInitializerColon: true  # 构造函数初始化列表冒号前加空格
+SpaceBeforeInheritanceColon: true  # 继承冒号前加空格
+SpaceBeforeRangeBasedForLoopColon: true  # 范围for循环冒号前加空格
+
+# 注释
+ReflowComments: true  # 重新格式化注释
+SpacesBeforeTrailingComments: 2  # 尾随注释前空格数
+
+# 其他
+BinPackParameters: false  # 不打包参数，每个参数单独一行（提高可读性）
+BinPackArguments: false  # 不打包参数，每个参数单独一行
+AllowAllParametersOfDeclarationOnNextLine: false  # 不允许所有参数在下一行
+AllowAllArgumentsOnNextLine: false  # 不允许所有参数在下一行

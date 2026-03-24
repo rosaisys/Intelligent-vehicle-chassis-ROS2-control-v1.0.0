@@ -3,13 +3,18 @@
 #include <vector>
 #include <functional>
 #include <algorithm>
-
 #include "rclcpp/rclcpp.hpp"
 #include "geometry_msgs/msg/twist.hpp"
 #include "ros_robot_controller_msgs/msg/motor_state.hpp"
 #include "ros_robot_controller_msgs/msg/motors_state.hpp"
 
-using namespace std::chrono_literals;
+using namespace std::chrono_literals;// C++14 引入的时间字面量操作符
+// 例如：
+// - `1s` 表示 1 秒
+// - `500ms` 表示 500 毫秒
+// - `2min` 表示 2 分钟
+// - `3h` 表示 3 小时
+
 
 /**
  * @brief 麦克纳姆轮底盘运动学类 (Mecanum wheel chassis kinematics)
@@ -32,7 +37,8 @@ public:
      * @param speed 线速度 (m/s)
      * @return 转速 (rps)
      */
-    double speedToRps(double speed) const {
+    double speedToRps(double speed) 
+    const {
         return speed / (M_PI * wheel_diameter_);
     }
 
@@ -43,10 +49,10 @@ public:
      * @param angular_z Z方向角速度 (rad/s)
      * @return MotorsState消息，包含四个电机的转速
      */
-    ros_robot_controller_msgs::msg::MotorsState setVelocity(double linear_x, double linear_y, double angular_z) const {
+    ros_robot_controller_msgs::msg::MotorsState setVelocity(double linear_x, double linear_y, double angular_z)
+    const {
         // 麦轮运动学公式
         double factor = (wheelbase_ + track_width_) / 2.0;
-        
         double motor1 = linear_x - linear_y - angular_z * factor;
         double motor2 = linear_x + linear_y - angular_z * factor;
         double motor3 = linear_x + linear_y + angular_z * factor;
@@ -152,27 +158,29 @@ int main(int argc, char *argv[]) {
     // 使用智能指针创建节点
     auto node = std::make_shared<SpeedSubscriber>();
     
-    // 使用lambda函数处理信号
-    auto signal_handler = [&node](int) {
-        RCLCPP_INFO(node->get_logger(), "接收到关闭信号，停止电机...");
-        
-        // 发布停止指令
-        auto stop_msg = ros_robot_controller_msgs::msg::MotorsState();
-        for (int i = 1; i <= 4; ++i) {
-            auto motor_state = ros_robot_controller_msgs::msg::MotorState();
-            motor_state.id = i;
-            motor_state.rps = 0.0;
-            stop_msg.data.push_back(motor_state);
-        }
-        
-        node->create_publisher<ros_robot_controller_msgs::msg::MotorsState>(
-            "ros_robot_controller/set_motor", 10)->publish(stop_msg);
-        
-        rclcpp::shutdown();
-    };
+    // 使用lambda函数处理信号（示例代码，实际ROS2应用中可能需要其他方式）
+    // 这里主要是展示lambda函数的使用，实际信号处理可能需要使用rclcpp::SignalHandler
+    // 注意：ROS2通常使用rclcpp::SignalHandler来处理信号，这里仅作为示例
     
-    // 设置信号处理（在实际ROS2应用中可能需要其他方式）
-    // 这里主要是展示lambda函数的使用
+    // 示例：如果需要实际使用信号处理，可以这样设置
+    // rclcpp::SignalHandler signal_handler;
+    // signal_handler.install(SIGINT, [&node](int) {
+    //     RCLCPP_INFO(node->get_logger(), "接收到关闭信号，停止电机...");
+    //     
+    //     // 发布停止指令
+    //     auto stop_msg = ros_robot_controller_msgs::msg::MotorsState();
+    //     for (int i = 1; i <= 4; ++i) {
+    //         auto motor_state = ros_robot_controller_msgs::msg::MotorState();
+    //         motor_state.id = i;
+    //         motor_state.rps = 0.0;
+    //         stop_msg.data.push_back(motor_state);
+    //     }
+    //     
+    //     node->create_publisher<ros_robot_controller_msgs::msg::MotorsState>(
+    //         "ros_robot_controller/set_motor", 10)->publish(stop_msg);
+    //     
+    //     rclcpp::shutdown();
+    // });
     
     RCLCPP_INFO(node->get_logger(), "速度订阅节点运行中...");
     rclcpp::spin(node);

@@ -1,0 +1,123 @@
+{
+    // 使用 IntelliSense 了解相关属性。 
+    // 悬停以查看现有属性的描述。
+    // 欲了解更多信息，请访问: https://go.microsoft.com/fwlink/?linkid=830387
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "(gdb) 启动 - SpeedPublisher",
+            "type": "cppdbg",
+            "request": "launch",
+            // 核心修改：编译后的可执行文件路径（ROS2 固定格式）
+            "program": "${workspaceFolder}/install/smart_car_core_demo/lib/smart_car_core_demo/speed_publisher",
+            "args": [],
+            "stopAtEntry": false,
+            // 工作空间根目录（确保 ROS2 环境正确）
+            "cwd": "${workspaceFolder}",
+            // 关键：配置完整的 ROS2 运行环境变量
+            "environment": [
+                {
+                    "name": "LD_LIBRARY_PATH",
+                    "value": "${workspaceFolder}/install/smart_car_core_demo/lib:${env:LD_LIBRARY_PATH}"
+                },
+                {
+                    "name": "AMENT_PREFIX_PATH",
+                    "value": "${workspaceFolder}/install:${env:AMENT_PREFIX_PATH}"
+                },
+                {
+                    "name": "COLCON_PREFIX_PATH",
+                    "value": "${workspaceFolder}/install:${env:COLCON_PREFIX_PATH}"
+                },
+                {
+                    "name": "ROS_DISTRO",
+                    "value": "humble"
+                },
+                {
+                    "name": "ROS_DOMAIN_ID",
+                    "value": "${env:ROS_DOMAIN_ID}"
+                },
+                {
+                    "name": "PYTHONPATH",
+                    "value": "${workspaceFolder}/install/smart_car_core_demo/lib/python3.10/site-packages:${env:PYTHONPATH}"
+                },
+                {
+                    "name": "ROS_PACKAGE_PATH",
+                    "value": "${workspaceFolder}/src/Myself_WS/src/ros2_core_examples/smart_car_core_demo:${env:ROS_PACKAGE_PATH}"
+                }
+            ],
+            "externalConsole": false,
+            "MIMode": "gdb",
+            "setupCommands": [
+                {
+                    "description": "为 gdb 启用整齐打印",
+                    "text": "-enable-pretty-printing",
+                    "ignoreFailures": true
+                },
+                {
+                    "description": "将反汇编风格设置为 Intel",
+                    "text": "-gdb-set disassembly-flavor intel",
+                    "ignoreFailures": true
+                }
+            ],
+            // 可选：指定 gdb 路径（WSL 默认路径）
+            "miDebuggerPath": "/usr/bin/gdb",
+            // 建议：添加构建任务依赖（需要在 tasks.json 中定义）
+            "preLaunchTask": "build-smart-car-core"
+        },
+        {
+            "name": "(gdb) 启动 - SpeedSubscriber",
+            "type": "cppdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/install/smart_car_core_demo/lib/smart_car_core_demo/speed_subscriber",
+            "args": [],
+            "stopAtEntry": false,
+            "cwd": "${workspaceFolder}",
+            "environment": [
+                {
+                    "name": "LD_LIBRARY_PATH",
+                    "value": "${workspaceFolder}/install/smart_car_core_demo/lib:${env:LD_LIBRARY_PATH}"
+                },
+                {
+                    "name": "AMENT_PREFIX_PATH",
+                    "value": "${workspaceFolder}/install:${env:AMENT_PREFIX_PATH}"
+                },
+                {
+                    "name": "COLCON_PREFIX_PATH",
+                    "value": "${workspaceFolder}/install:${env:COLCON_PREFIX_PATH}"
+                },
+                {
+                    "name": "ROS_DISTRO",
+                    "value": "humble"
+                },
+                {
+                    "name": "ROS_DOMAIN_ID",
+                    "value": "${env:ROS_DOMAIN_ID}"
+                },
+                {
+                    "name": "PYTHONPATH",
+                    "value": "${workspaceFolder}/install/smart_car_core_demo/lib/python3.10/site-packages:${env:PYTHONPATH}"
+                },
+                {
+                    "name": "ROS_PACKAGE_PATH",
+                    "value": "${workspaceFolder}/src/Myself_WS/src/ros2_core_examples/smart_car_core_demo:${env:ROS_PACKAGE_PATH}"
+                }
+            ],
+            "externalConsole": false,
+            "MIMode": "gdb",
+            "setupCommands": [
+                {
+                    "description": "为 gdb 启用整齐打印",
+                    "text": "-enable-pretty-printing",
+                    "ignoreFailures": true
+                },
+                {
+                    "description": "将反汇编风格设置为 Intel",
+                    "text": "-gdb-set disassembly-flavor intel",
+                    "ignoreFailures": true
+                }
+            ],
+            "miDebuggerPath": "/usr/bin/gdb",
+            "preLaunchTask": "build-smart-car-core"
+        }
+    ]
+}

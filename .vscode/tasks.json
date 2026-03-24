@@ -1,0 +1,90 @@
+{
+    // 有关 tasks.json 格式的详细信息，请参见 https://go.microsoft.com/fwlink/?LinkId=733558
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "build-smart-car-core",
+            "type": "shell",
+            "command": "colcon build --packages-select smart_car_core_demo --cmake-args -DCMAKE_BUILD_TYPE=Debug",
+            "group": {
+                "kind": "build",
+                "isDefault": true
+            },
+            "problemMatcher": [
+                "$gcc"
+            ],
+            "presentation": {
+                "echo": true,
+                "reveal": "always",
+                "focus": false,
+                "panel": "shared",
+                "showReuseMessage": true,
+                "clear": false,
+                "close": false  // 任务完成后不自动关闭终端
+            },
+            // 工作空间根目录执行构建
+            "options": {
+                "cwd": "${workspaceFolder}"
+            }
+        },
+        {
+            "label": "build-all-packages",
+            "type": "shell",
+            "command": "colcon build --cmake-args -DCMAKE_BUILD_TYPE=Debug",
+            "group": "build",
+            "problemMatcher": [
+                "$gcc"
+            ],
+            "presentation": {
+                "echo": true,
+                "reveal": "always",
+                "focus": false,
+                "panel": "shared",
+                "showReuseMessage": true,
+                "clear": false,
+                "close": false  // 任务完成后不自动关闭终端
+            },
+            "options": {
+                "cwd": "${workspaceFolder}"
+            }
+        },
+        {
+            "label": "clean-build",
+            "type": "shell",
+            "command": "rm -rf build install log && colcon build --packages-select smart_car_core_demo --cmake-args -DCMAKE_BUILD_TYPE=Debug",
+            "group": "build",
+            "problemMatcher": [],
+            "presentation": {
+                "echo": true,
+                "reveal": "always",
+                "focus": false,
+                "panel": "shared",
+                "showReuseMessage": true,
+                "clear": false,
+                "close": false  // 任务完成后不自动关闭终端
+            },
+            "options": {
+                "cwd": "${workspaceFolder}"
+            }
+        },
+        {
+            "label": "source-ros2",
+            "type": "shell",
+            "command": "source /opt/ros/humble/setup.bash && source ${workspaceFolder}/install/setup.bash",
+            "group": "none",
+            "problemMatcher": [],
+            "presentation": {
+                "echo": true,
+                "reveal": "never",
+                "focus": false,
+                "panel": "shared",
+                "showReuseMessage": true,
+                "clear": false,
+                "close": false  // 任务完成后不自动关闭终端
+            },
+            "options": {
+                "cwd": "${workspaceFolder}"
+            }
+        }
+    ]
+}
