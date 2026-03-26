@@ -12,5 +12,6 @@
         "/opt/ros/humble/local/lib/python3.10/dist-packages"
     ],
     "editor.defaultFormatter": "xaver.clang-format",
-    "editor.formatOnSave": true
+    "editor.formatOnSave": true,
+    "editor.fontSize": 22
 }

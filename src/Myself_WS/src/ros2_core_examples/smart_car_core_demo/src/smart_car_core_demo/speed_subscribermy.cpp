@@ -80,10 +80,70 @@ class MecanumChassis {
     double wheel_diameter_;
 };
 
-class SpeedSubscriber : public rclcpp ::Node {
-  private:
-    SpeedSubscriber() : Node("speed_subscriber"), chassis_(0.216, 0.195, 0.097) {}
-
+class SpeedSubscriber : public rclcpp::Node {
   public:
-    MecanumChassis chassis_;
+    SpeedSubscriber() : Node("speed_subscriber"), chassis_(0.216, 0.195, 0.097) {
+        // 创建订阅者，订阅cmd_vel话题
+        cmd_vel_subscription_ = this->create_subscription<geometry_msgs::msg::Twist>(
+            "cmd_vel",
+            10,
+            [this](const geometry_msgs::msg::Twist::SharedPtr msg) { this->cmdVelCallback(msg); });
+
+        motor_publisher_ =
+            this->create_publisher<ros_robot_controller_msgs::msg::MotorsState>("ros_robot_controller/set_motor", 10);
+        RCLCPP_INFO(this->get_logger(), "速度订阅节点已启动，等待cmd_vel指令...");
+    }
+
+  private:
+  private:
+    /**
+     * @brief cmd_vel话题回调函数
+     * @param msg 速度指令消息
+     */
+    void cmdVelCallback(const geometry_msgs::msg::Twist::SharedPtr msg) {
+        // 限制速度范围，确保安全
+        double linear_x  = msg->linear.x;
+        double linear_y  = msg->linear.y;
+        double angular_z = msg->angular.z;
+
+        // 手动实现clamp功能，避免C++17依赖
+        if (linear_x > 0.5) linear_x = 0.5;
+        if (linear_x < -0.5) linear_x = -0.5;
+        if (linear_y > 0.2) linear_y = 0.2;
+        if (linear_y < -0.2) linear_y = -0.2;
+        if (angular_z > 0.5) angular_z = 0.5;
+        if (angular_z < -0.5) angular_z = -0.5;
+
+        // 使用运动学计算电机速度
+        auto motors_msg = chassis_.setVelocity(linear_x, linear_y, angular_z);
+
+        // 发布电机速度指令
+        motor_publisher_->publish(motors_msg);
+
+        // 打印日志
+        RCLCPP_INFO(this->get_logger(),
+                    "收到速度指令: 线速度(%.2f, %.2f) m/s, 角速度%.2f rad/s",
+                    linear_x,
+                    linear_y,
+                    angular_z);
+
+        RCLCPP_INFO(this->get_logger(),
+                    "发布电机转速: 1:%.2f, 2:%.2f, 3:%.2f, 4:%.2f rps",
+                    motors_msg.data[0].rps,
+                    motors_msg.data[1].rps,
+                    motors_msg.data[2].rps,
+                    motors_msg.data[3].rps);
+    }
+    rclcpp::Subscription<geometry_msgs::msg::Twist>::SharedPtr                cmd_vel_subscription_;
+    rclcpp::Publisher<ros_robot_controller_msgs::msg::MotorsState>::SharedPtr motor_publisher_;
+    MecanumChassis                                                            chassis_;
 };
+
+int main(int argc, const char** argv) {
+    rclcpp::init(argc, argv);
+    auto node = std::make_shared<SpeedSubscriber>();
+    RCLCPP_INFO(node->get_logger(), "");
+    rclcpp::spin(node);
+    rclcpp::shutdown();
+    return 0;
+}
