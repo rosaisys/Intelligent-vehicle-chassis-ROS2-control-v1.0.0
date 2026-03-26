@@ -1,7 +1,10 @@
 #include <algorithm>
 #include <cmath>
+#include <csignal>
 #include <functional>
+#include <iostream>
 #include <memory>
+#include <thread>
 #include <vector>
 
 #include "geometry_msgs/msg/twist.hpp"
@@ -103,6 +106,37 @@ class SpeedSubscriber : public rclcpp::Node {
         RCLCPP_INFO(this->get_logger(), "速度订阅节点已启动，等待cmd_vel指令...");
     }
 
+    /**
+     * @brief 紧急停止所有电机
+     * 
+     * 在接收到关闭信号时调用此方法停止所有电机
+     */
+    void emergencyStop() {
+        RCLCPP_INFO(this->get_logger(), "执行紧急停止，停止所有电机...");
+        
+        // 创建停止消息
+        auto stop_msg = ros_robot_controller_msgs::msg::MotorsState();
+        for (int i = 1; i <= 4; ++i) {
+            auto motor_state = ros_robot_controller_msgs::msg::MotorState();
+            motor_state.id = i;
+            motor_state.rps = 0.0;
+            stop_msg.data.push_back(motor_state);
+        }
+        
+        // 使用现有发布者发布停止指令
+        motor_publisher_->publish(stop_msg);
+        
+        RCLCPP_INFO(this->get_logger(), "已发布停止指令到所有4个电机");
+    }
+
+    /**
+     * @brief 获取电机发布者（用于信号处理）
+     * @return 电机发布者的共享指针
+     */
+    rclcpp::Publisher<ros_robot_controller_msgs::msg::MotorsState>::SharedPtr getMotorPublisher() {
+        return motor_publisher_;
+    }
+
   private:
     // 运动学计算器
     MecanumChassis chassis_;
@@ -156,33 +190,35 @@ int main(int argc, char *argv[]) {
     // 使用智能指针创建节点
     auto node = std::make_shared<SpeedSubscriber>();
 
-    // 使用lambda函数处理信号（示例代码，实际ROS2应用中可能需要其他方式）
-    // 这里主要是展示lambda函数的使用，实际信号处理可能需要使用rclcpp::SignalHandler
-    // 注意：ROS2通常使用rclcpp::SignalHandler来处理信号，这里仅作为示例
-
-    // 示例：如果需要实际使用信号处理，可以这样设置
-    rclcpp::SignalHandler signal_handler;
-    signal_handler.install(SIGINT, [&node](int) {
-        RCLCPP_INFO(node->get_logger(), "接收到关闭信号，停止电机...");
-    
-        // 发布停止指令
-        auto stop_msg = ros_robot_controller_msgs::msg::MotorsState();
-        for (int i = 1; i <= 4; ++i) {
-            auto motor_state = ros_robot_controller_msgs::msg::MotorState();
-            motor_state.id = i;
-            motor_state.rps = 0.0;
-            stop_msg.data.push_back(motor_state);
-        }
-    
-        node->create_publisher<ros_robot_controller_msgs::msg::MotorsState>(
-            "ros_robot_controller/set_motor", 10)->publish(stop_msg);
-    
-        rclcpp::shutdown();
+    // 设置信号处理：当接收到SIGINT（Ctrl+C）时停止电机
+    // 注意：在ROS2中，rclcpp::spin()会自动处理信号，但我们需要确保电机停止
+    // 这里我们使用标准的signal函数来捕获信号
+    std::signal(SIGINT, [](int sig) {
+        // 这个处理函数在全局上下文中运行，无法直接访问node对象
+        // 实际停止逻辑在节点的析构函数中处理
+        std::cout << "\n接收到关闭信号(SIGINT)，准备停止电机..." << std::endl;
     });
 
     RCLCPP_INFO(node->get_logger(), "速度订阅节点运行中...");
-    rclcpp::spin(node);
+    RCLCPP_INFO(node->get_logger(), "按Ctrl+C停止节点并停止电机");
+    
+    try {
+        rclcpp::spin(node);
+    } catch (const std::exception& e) {
+        RCLCPP_ERROR(node->get_logger(), "节点运行异常: %s", e.what());
+    } catch (...) {
+        RCLCPP_ERROR(node->get_logger(), "未知异常");
+    }
+
+    // 节点停止时执行紧急停止
+    RCLCPP_INFO(node->get_logger(), "节点停止，执行紧急停止...");
+    node->emergencyStop();
+    
+    // 等待一段时间确保停止消息被发送
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    
     rclcpp::shutdown();
+    RCLCPP_INFO(node->get_logger(), "节点已关闭");
 
     return 0;
 }

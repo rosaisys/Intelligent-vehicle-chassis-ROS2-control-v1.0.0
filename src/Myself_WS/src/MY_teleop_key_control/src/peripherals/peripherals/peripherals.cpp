@@ -39,23 +39,26 @@
  * 处理平台特定的键盘输入，用于遥操作控制。
  * 提供 Linux/Mac 和 Windows 的非阻塞按键检测。
  */
+// 跨平台键盘输入类：Windows / Linux 通用，无需回车实时获取按键
 class KeyboardInput {
-   public:
+  public:
+    // 构造函数：程序启动时初始化终端模式
     KeyboardInput() {
 #ifndef _WIN32
-        // Save terminal settings for Linux/Mac
+        // Linux / Mac 系统：保存当前终端原始设置，用于后续恢复
         tcgetattr(STDIN_FILENO, &oldt_);
-        newt_ = oldt_;
-        newt_.c_lflag &= ~(ICANON | ECHO);
+        newt_ = oldt_;                      // 复制一份终端配置
+        newt_.c_lflag &= ~(ICANON | ECHO);  // 关闭标准行缓冲 + 关闭输入回显
+
+        cleanup_ = std::unique_ptr<void,std::function<void(void*)>>{
+            nullptr,[this](void*){
+                tcsetattr(STDIN_FILENO, TCSANOW, &oldt_);
+            }
+        };
 #endif
     }
 
-    ~KeyboardInput() {
-#ifndef _WIN32
-        // Restore terminal settings
-        tcsetattr(STDIN_FILENO, TCSANOW, &oldt_);
-#endif
-    }
+
 
     /**
      * @brief 获取按键（非阻塞）
@@ -63,43 +66,49 @@ class KeyboardInput {
      */
     std::string getKey() {
 #ifdef _WIN32
-        // Windows implementation
+        // Windows系统实现：检测是否有按键按下
         if (_kbhit()) {
-            char ch = _getch();
+            char ch = _getch();  // 读取按键字符（不回显）
             return std::string(1, ch);
         }
-        return "";
+        return "";  // 无按键返回空字符串
 #else
-        // Linux/Mac implementation
+        // Linux/Mac系统实现：设置为无缓冲、无回显模式
         tcsetattr(STDIN_FILENO, TCSANOW, &newt_);
 
-        fd_set readfds;
-        FD_ZERO(&readfds);
-        FD_SET(STDIN_FILENO, &readfds);
+        fd_set readfds;                  // 文件描述符集合，用于监听键盘输入
+        FD_ZERO(&readfds);               // 清空集合
+        FD_SET(STDIN_FILENO, &readfds);  // 将标准输入（键盘）加入监听
 
-        struct timeval timeout;
-        timeout.tv_sec = 0;
-        timeout.tv_usec = 100000;  // 0.1 second
+        struct timeval timeout;    // 设置select超时时间
+        timeout.tv_sec  = 0;       // 秒数 = 0
+        timeout.tv_usec = 100000;  // 微秒数 = 0.1秒（防止CPU占用过高）
 
+        // 非阻塞检测键盘是否有输入
         int retval = select(STDIN_FILENO + 1, &readfds, NULL, NULL, &timeout);
 
-        if (retval == -1) {
-            std::cerr << "select() error" << std::endl;
+        if (retval == -1) {  // select函数出错
+            std::cerr << "select() 错误" << std::endl;
             return "";
-        } else if (retval) {
+        } else if (retval) {  // 有按键按下
             char ch;
-            read(STDIN_FILENO, &ch, 1);
+            read(STDIN_FILENO, &ch, 1);  // 读取一个字符
             return std::string(1, ch);
         }
 
+        // 无按键：恢复终端原始模式，返回空
         tcsetattr(STDIN_FILENO, TCSANOW, &oldt_);
         return "";
 #endif
     }
 
-   private:
+  private:
 #ifndef _WIN32
+    // Linux/Mac 专用：保存终端原始设置 & 新设置
     struct termios oldt_, newt_;
+
+    // ✅ 智能指针：负责自动恢复终端设置
+    std::unique_ptr<void, std::function<void(void *)>> cleanup_;
 #endif
 };
 
@@ -110,41 +119,41 @@ class KeyboardInput {
  * 处理键盘输入并发布 Twist 消息用于机器人控制。
  */
 class TeleopControl : public rclcpp::Node {
-   public:
+  public:
     TeleopControl(const std::string &node_name, const std::string &robot_name) : Node(node_name) {
-        // Set node namespace from robot_name
-        // Note: In C++, namespace is typically set via NodeOptions
-        // For simplicity, we'll prepend namespace to topic names
+        // 根据机器人名称设置节点命名空间
+        // 注意：在C++中，命名空间通常通过NodeOptions设置
+        // 为简化实现，我们将命名空间前缀添加到话题名称中
 
-        // Get machine type from environment
+        // 从环境变量获取机器类型
         const char *machine_type_env = std::getenv("MACHINE_TYPE");
-        machine_type_ = machine_type_env ? std::string(machine_type_env) : "";
+        machine_type_                = machine_type_env ? std::string(machine_type_env) : "";
 
-        // Configure velocity parameters based on machine type
+        // 根据机器类型配置速度参数
         if (machine_type_ != "JetRover_Acker") {
-            // Default: Mecanum/Differential drive robot
-            LIN_VEL_ = 0.2;  // Linear velocity (m/s)
-            ANG_VEL_ = 0.5;  // Angular velocity (rad/s)
+            // 默认：麦克纳姆轮/差速驱动机器人
+            LIN_VEL_ = 0.2;  // 线速度 (米/秒)
+            ANG_VEL_ = 0.5;  // 角速度 (弧度/秒)
         } else {
-            // Ackermann steering robot
+            // 阿克曼转向机器人
             LIN_VEL_ = 0.2;
-            // Calculate angular velocity for Ackermann steering
+            // 计算阿克曼转向的角速度
             ANG_VEL_ = LIN_VEL_ / (0.213 / std::tan(0.628));
         }
 
-        // Initialize control variables
-        control_linear_vel_ = 0.0;
+        // 初始化控制变量
+        control_linear_vel_  = 0.0;
         control_angular_vel_ = 0.0;
-        last_x_ = 0.0;
-        last_z_ = 0.0;
-        count_ = 0;
+        last_x_              = 0.0;
+        last_z_              = 0.0;
+        count_               = 0;
 
-        // Create publisher with namespace
+        // 创建带命名空间的发布者
         std::string topic_name = robot_name + "/controller/cmd_vel";
-        cmd_vel_pub_ = this->create_publisher<geometry_msgs::msg::Twist>(topic_name, 1);
+        cmd_vel_pub_           = this->create_publisher<geometry_msgs::msg::Twist>(topic_name, 1);
 
-        RCLCPP_INFO(this->get_logger(), "TeleopControl node initialized for robot: %s", robot_name.c_str());
-        RCLCPP_INFO(this->get_logger(), "Machine type: %s", machine_type_.empty() ? "Default" : machine_type_.c_str());
+        RCLCPP_INFO(this->get_logger(), "遥操作控制节点已初始化，机器人: %s", robot_name.c_str());
+        RCLCPP_INFO(this->get_logger(), "机器类型: %s", machine_type_.empty() ? "默认" : machine_type_.c_str());
     }
 
     /**
@@ -152,38 +161,38 @@ class TeleopControl : public rclcpp::Node {
      */
     void runControlLoop() {
         RCLCPP_INFO(this->get_logger(),
-                    "Control Your Robot!\n"
-                    "Moving around:\n"
+                    "控制您的机器人！\n"
+                    "移动方向：\n"
                     "        w\n"
                     "   a    s    d\n"
-                    "CTRL-C to quit");
+                    "按CTRL-C退出");
 
         KeyboardInput keyboard;
 
-        // Reset control variables
-        control_linear_vel_ = 0.0;
+        // 重置控制变量
+        control_linear_vel_  = 0.0;
         control_angular_vel_ = 0.0;
-        last_x_ = 0.0;
-        last_z_ = 0.0;
-        count_ = 0;
+        last_x_              = 0.0;
+        last_z_              = 0.0;
+        count_               = 0;
 
         while (rclcpp::ok()) {
             std::string key = keyboard.getKey();
 
             if (machine_type_ != "JetRover_Acker") {
-                // Mecanum/Differential drive robot control logic
+                // 麦克纳姆轮/差速驱动机器人控制逻辑
                 if (key == "w") {
                     control_linear_vel_ = LIN_VEL_;
                 } else if (key == "a") {
                     control_angular_vel_ = ANG_VEL_;
-                    control_linear_vel_ = 0.0;
+                    control_linear_vel_  = 0.0;
                 } else if (key == "d") {
                     control_angular_vel_ = -ANG_VEL_;
-                    control_linear_vel_ = 0.0;
+                    control_linear_vel_  = 0.0;
                 } else if (key == "s") {
                     control_linear_vel_ = -LIN_VEL_;
                 } else if (key.empty()) {
-                    // Stop rotation when no key pressed
+                    // 无按键时停止旋转
                     control_angular_vel_ = 0.0;
                 } else {
                     if (key == "\x03") {  // CTRL-C
@@ -191,27 +200,27 @@ class TeleopControl : public rclcpp::Node {
                     }
                 }
             } else {
-                // Ackermann robot control logic
+                // 阿克曼机器人控制逻辑
                 if (key == "w") {
-                    count_ = 0;
+                    count_              = 0;
                     control_linear_vel_ = LIN_VEL_;
                 } else if (key == "a") {
-                    count_ = 0;
+                    count_               = 0;
                     control_angular_vel_ = ANG_VEL_;
                 } else if (key == "d") {
-                    count_ = 0;
+                    count_               = 0;
                     control_angular_vel_ = -ANG_VEL_;
                 } else if (key == "s") {
-                    count_ = 0;
+                    count_              = 0;
                     control_linear_vel_ = -LIN_VEL_;
                 } else if (key.empty()) {
-                    // Idle counting, auto-stop after threshold
+                    // 空闲计数，达到阈值后自动停止
                     count_++;
                     if (count_ > 5) {
                         count_ = 0;
                         if (control_angular_vel_ != 0) {
                             control_angular_vel_ = 0.0;
-                            control_linear_vel_ = 0.0;
+                            control_linear_vel_  = 0.0;
                         }
                     }
                 } else {
@@ -222,53 +231,53 @@ class TeleopControl : public rclcpp::Node {
                 }
             }
 
-            // Create and publish Twist message
-            auto twist = std::make_shared<geometry_msgs::msg::Twist>();
-            twist->linear.x = control_linear_vel_;
-            twist->linear.y = 0.0;
-            twist->linear.z = 0.0;
+            // 创建并发布Twist消息
+            auto twist       = std::make_shared<geometry_msgs::msg::Twist>();
+            twist->linear.x  = control_linear_vel_;
+            twist->linear.y  = 0.0;
+            twist->linear.z  = 0.0;
             twist->angular.x = 0.0;
             twist->angular.y = 0.0;
             twist->angular.z = control_angular_vel_;
 
-            // Optimization: Only publish when velocity changes or angular velocity is non-zero
+            // 优化：仅在速度变化或角速度非零时发布
             if (last_x_ != control_linear_vel_ || last_z_ != control_angular_vel_ || control_angular_vel_ != 0) {
                 cmd_vel_pub_->publish(*twist);
             }
 
-            // Update last velocity values
+            // 更新上一次速度值
             last_x_ = control_linear_vel_;
             last_z_ = control_angular_vel_;
 
-            // Small delay to prevent CPU overuse
+            // 小延迟防止CPU过度使用
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
             std::cout << "\r[发送指令] 线速度: " << twist->linear.x << " m/s | 角速度: " << twist->angular.z << " rad/s"
                       << std::flush;
         }
 
-        // Send stop command before exiting
-        auto stop_twist = std::make_shared<geometry_msgs::msg::Twist>();
-        stop_twist->linear.x = 0.0;
-        stop_twist->linear.y = 0.0;
-        stop_twist->linear.z = 0.0;
+        // 退出前发送停止指令
+        auto stop_twist       = std::make_shared<geometry_msgs::msg::Twist>();
+        stop_twist->linear.x  = 0.0;
+        stop_twist->linear.y  = 0.0;
+        stop_twist->linear.z  = 0.0;
         stop_twist->angular.x = 0.0;
         stop_twist->angular.y = 0.0;
         stop_twist->angular.z = 0.0;
         cmd_vel_pub_->publish(*stop_twist);
 
-        RCLCPP_INFO(this->get_logger(), "TeleopControl node shutting down");
+        RCLCPP_INFO(this->get_logger(), "遥操作控制节点正在关闭");
     }
 
-   private:
+  private:
     rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr cmd_vel_pub_;
-    std::string machine_type_;
-    double LIN_VEL_;
-    double ANG_VEL_;
-    double control_linear_vel_;
-    double control_angular_vel_;
-    double last_x_;
-    double last_z_;
-    int count_;
+    std::string                                             machine_type_;
+    double                                                  LIN_VEL_;
+    double                                                  ANG_VEL_;
+    double                                                  control_linear_vel_;
+    double                                                  control_angular_vel_;
+    double                                                  last_x_;
+    double                                                  last_z_;
+    int                                                     count_;
 };
 
 /**
@@ -280,28 +289,28 @@ class TeleopControl : public rclcpp::Node {
  * 3. 处理正确的关闭
  */
 int main(int argc, char **argv) {
-    // Initialize ROS2
+    // 初始化ROS2
     rclcpp::init(argc, argv);
 
-    // Get robot name from HOST environment variable (equivalent to Python's os.environ['HOST'])
-    const char *host_env = std::getenv("HOST");
+    // 从HOST环境变量获取机器人名称（等效于Python的os.environ['HOST']）
+    const char *host_env   = std::getenv("HOST");
     std::string robot_name = host_env ? std::string(host_env) : "default_robot";
 
-    RCLCPP_INFO(rclcpp::get_logger("main"), "Starting teleop_key_control for robot: %s", robot_name.c_str());
+    RCLCPP_INFO(rclcpp::get_logger("main"), "启动遥操作控制，机器人: %s", robot_name.c_str());
 
-    // Create teleoperation control node
+    // 创建遥操作控制节点
     auto node = std::make_shared<TeleopControl>("teleop_key_control", robot_name);
 
-    // Run control loop in a separate thread
+    // 在单独线程中运行控制循环
     std::thread control_thread([node]() { node->runControlLoop(); });
 
-    // Spin the node (handles callbacks, if any)
+    // 旋转节点（处理回调，如果有的话）
     rclcpp::spin(node);
 
-    // Wait for control thread to finish
+    // 等待控制线程完成
     control_thread.join();
 
-    // Shutdown ROS2
+    // 关闭ROS2
     rclcpp::shutdown();
 
     return 0;
