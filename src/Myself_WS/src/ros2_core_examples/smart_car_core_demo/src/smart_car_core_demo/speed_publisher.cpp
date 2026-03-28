@@ -6,6 +6,9 @@
 #include <thread>
 #include <functional>
 #include <cmath>
+#include <csignal>
+#include <mutex>
+#include <cstring>
 
 #include "geometry_msgs/msg/twist.hpp"
 #include "rclcpp/rclcpp.hpp"
@@ -22,48 +25,67 @@
 
 using namespace std::chrono_literals;
 
+// ============================================================================
+// 关键参数配置区 - 所有重要参数集中在此处，方便修改
+// ============================================================================
+
+// 1. 基础速度参数（根据机器人类型自动选择）
+#define DEFAULT_LINEAR_VELOCITY    0.2    // 默认线速度 (m/s)
+#define DEFAULT_ANGULAR_VELOCITY   0.5    // 默认角速度 (rad/s)
+
+// 2. 超快响应参数（竞技级配置）
+#define ACCELERATION_LIMIT         2.5    // 线加速度限制 (m/s²) - 原0.5 → 2.5（5倍！）
+#define ANGULAR_ACCELERATION_LIMIT 4.0    // 角加速度限制 (rad/s²) - 原1.0 → 4.0（4倍！）
+
+// 3. 控制频率参数
+#define CONTROL_FREQUENCY          100    // 控制频率 (Hz)
+#define CONTROL_PERIOD_MS          10     // 控制周期 (ms) = 1000 / CONTROL_FREQUENCY
+#define CONTROL_DT                 0.01   // 时间步长 (秒) = 1.0 / CONTROL_FREQUENCY
+
+// 4. 停止阈值参数（超快响应：更低的停止阈值）
+#define STOP_THRESHOLD_LINEAR      0.002  // 线速度停止阈值 - 原0.01 → 0.002（5倍精度！）
+#define STOP_THRESHOLD_ANGULAR     0.005  // 角速度停止阈值 - 原0.01 → 0.005（2倍精度！）
+
+// 5. 发布阈值参数（超快响应：更敏感的发布阈值）
+#define PUBLISH_THRESHOLD_LINEAR   0.0001 // 线速度发布阈值 - 原0.001 → 0.0001（10倍敏感！）
+#define PUBLISH_THRESHOLD_ANGULAR  0.0002 // 角速度发布阈值 - 原0.001 → 0.0002（5倍敏感！）
+
+// 6. 键盘检测参数
+#define KEYBOARD_TIMEOUT_US        50000  // 键盘检测超时时间 (微秒) = 50ms
+#define IDLE_COUNT_THRESHOLD       5      // 空闲计数阈值（阿克曼机器人）
+
+// 7. 机器人类型配置
+#define ROBOT_TYPE_DIFFERENTIAL    ""     // 差速驱动机器人（默认）
+#define ROBOT_TYPE_ACKERMANN       "JetRover_Acker"  // 阿克曼转向机器人
+
+// ============================================================================
+// 参数使用说明：
+// 1. 修改加速度参数：调整 ACCELERATION_LIMIT 和 ANGULAR_ACCELERATION_LIMIT
+// 2. 修改响应速度：调整 STOP_THRESHOLD_* 和 PUBLISH_THRESHOLD_*
+// 3. 修改控制频率：调整 CONTROL_FREQUENCY 和 CONTROL_DT
+// 4. 修改基础速度：调整 DEFAULT_LINEAR_VELOCITY 和 DEFAULT_ANGULAR_VELOCITY
+// ============================================================================
+
 /**
- * @brief 跨平台键盘输入工具类
+ * @brief 跨平台键盘输入工具类（改进版）
  * 
  * 功能：提供Windows/Linux/Mac系统的非阻塞键盘输入检测
  * 设计原则：RAII资源管理，自动恢复终端设置
+ * 改进点：
+ *   1. 添加信号处理，确保程序异常退出时恢复终端设置
+ *   2. 使用单例模式确保终端设置只被修改一次
+ *   3. 添加线程安全保护
  * ROS2通信：无直接ROS2依赖，纯输入工具类
  */
 class KeyboardInput {
 public:
     /**
-     * @brief 构造函数：初始化终端设置
-     * 
-     * Linux/Mac系统：保存原始终端设置，配置为无缓冲、无回显模式
-     * Windows系统：无需特殊初始化
+     * @brief 获取单例实例
      */
-    KeyboardInput() {
-#ifndef _WIN32
-        // 保存原始终端设置
-        tcgetattr(STDIN_FILENO, &original_termios_);
-        
-        // 配置新终端设置：关闭行缓冲和回显
-        struct termios new_termios = original_termios_;
-        new_termios.c_lflag &= ~(ICANON | ECHO);
-        tcsetattr(STDIN_FILENO, TCSANOW, &new_termios);
-#endif
+    static KeyboardInput& getInstance() {
+        static KeyboardInput instance;
+        return instance;
     }
-
-    /**
-     * @brief 析构函数：恢复原始终端设置
-     * 
-     * Linux/Mac系统：自动恢复终端原始设置
-     * Windows系统：无需特殊清理
-     */
-    ~KeyboardInput() {
-#ifndef _WIN32
-        tcsetattr(STDIN_FILENO, TCSANOW, &original_termios_);
-#endif
-    }
-
-    // 禁止拷贝构造和赋值
-    KeyboardInput(const KeyboardInput&) = delete;
-    KeyboardInput& operator=(const KeyboardInput&) = delete;
 
     /**
      * @brief 获取按键输入（非阻塞）
@@ -89,12 +111,16 @@ public:
 
         struct timeval timeout;
         timeout.tv_sec = 0;
-        timeout.tv_usec = 100000;  // 100ms超时，防止CPU占用过高
+        timeout.tv_usec = 50000;  // 50ms超时，提高响应速度
 
         int retval = select(STDIN_FILENO + 1, &readfds, nullptr, nullptr, &timeout);
         
         if (retval == -1) {
-            std::cerr << "select() error" << std::endl;
+            // 如果select被信号中断，忽略错误继续运行
+            if (errno == EINTR) {
+                return "";
+            }
+            std::cerr << "select() error: " << strerror(errno) << std::endl;
             return "";
         } else if (retval > 0) {
             char ch;
@@ -107,9 +133,75 @@ public:
 #endif
     }
 
+    /**
+     * @brief 恢复终端设置（可在信号处理函数中调用）
+     */
+    void restoreTerminal() {
+#ifndef _WIN32
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (terminal_restored_) {
+            return;
+        }
+        tcsetattr(STDIN_FILENO, TCSANOW, &original_termios_);
+        terminal_restored_ = true;
+        std::cout << "\n终端设置已恢复" << std::endl;
+#endif
+    }
+
 private:
+    /**
+     * @brief 构造函数：初始化终端设置
+     * 
+     * Linux/Mac系统：保存原始终端设置，配置为无缓冲、无回显模式
+     * Windows系统：无需特殊初始化
+     */
+    KeyboardInput() {
+#ifndef _WIN32
+        // 保存原始终端设置
+        tcgetattr(STDIN_FILENO, &original_termios_);
+        
+        // 配置新终端设置：关闭行缓冲和回显
+        struct termios new_termios = original_termios_;
+        new_termios.c_lflag &= ~(ICANON | ECHO);
+        tcsetattr(STDIN_FILENO, TCSANOW, &new_termios);
+        
+        // 注册信号处理函数，确保程序退出时恢复终端
+        std::signal(SIGINT, signalHandler);
+        std::signal(SIGTERM, signalHandler);
+        std::signal(SIGSEGV, signalHandler);
+        std::signal(SIGABRT, signalHandler);
+        
+        terminal_restored_ = false;
+#endif
+    }
+
+    /**
+     * @brief 析构函数：恢复原始终端设置
+     */
+    ~KeyboardInput() {
+        restoreTerminal();
+    }
+
+    // 禁止拷贝构造和赋值
+    KeyboardInput(const KeyboardInput&) = delete;
+    KeyboardInput& operator=(const KeyboardInput&) = delete;
+
+    /**
+     * @brief 信号处理函数（静态方法）
+     */
+    static void signalHandler(int signal) {
+        std::cout << "\n接收到信号 " << signal << "，恢复终端设置..." << std::endl;
+        getInstance().restoreTerminal();
+        // 重新注册默认信号处理
+        std::signal(signal, SIG_DFL);
+        // 重新发送信号
+        std::raise(signal);
+    }
+
 #ifndef _WIN32
     struct termios original_termios_;  // Linux/Mac: 原始终端设置
+    mutable std::mutex mutex_;         // 保护终端恢复操作
+    bool terminal_restored_;           // 标记终端是否已恢复
 #endif
 };
 
@@ -164,9 +256,13 @@ public:
     }
 
     /**
-     * @brief 运行主控制循环
+     * @brief 运行主控制循环（改进版）
      * 
      * 功能：持续检测键盘输入，根据按键更新速度指令并发布
+     * 改进点：
+     *   1. 使用单例KeyboardInput，避免多次修改终端设置
+     *   2. 添加速度平滑处理，避免突变
+     *   3. 改进退出逻辑，确保资源正确释放
      * 控制逻辑：
      *   - W/S键：控制前进/后退线速度
      *   - A/D键：控制左转/右转角速度
@@ -174,15 +270,26 @@ public:
      *   - 无按键：根据机器类型执行不同的停止逻辑
      */
     void runControlLoop() {
-        KeyboardInput keyboard;
+        auto& keyboard = KeyboardInput::getInstance();
         
         RCLCPP_INFO(this->get_logger(), "开始键盘控制，按CTRL-C退出...");
+
+        // 速度平滑处理变量
+        double target_linear_vel_ = 0.0;
+        double target_angular_vel_ = 0.0;
+        // 超快响应参数（竞技级）
+        const double acceleration = 2.5;           // 线加速度限制 (m/s²) - 原0.5 → 2.5（5倍！）
+        const double angular_acceleration = 4.0;   // 角加速度限制 (rad/s²) - 原1.0 → 4.0（4倍！）
 
         while (rclcpp::ok() && !should_stop_) {
             std::string key = keyboard.getKey();
             
-            // 处理键盘输入
-            processKeyInput(key);
+            // 处理键盘输入，更新目标速度
+            processKeyInput(key, target_linear_vel_, target_angular_vel_);
+            
+            // 速度平滑处理：逐步接近目标速度
+            smoothVelocity(target_linear_vel_, target_angular_vel_, 
+                          acceleration, angular_acceleration);
             
             // 发布速度指令（仅在速度变化时发布，减少网络负载）
             publishVelocityIfChanged();
@@ -191,6 +298,9 @@ public:
             std::this_thread::sleep_for(10ms);
         }
 
+        // 平滑停止：逐步减速到零
+        smoothStop(acceleration, angular_acceleration);
+        
         // 退出前发送停止指令
         publishStopCommand();
         RCLCPP_INFO(this->get_logger(), "控制循环已停止");
@@ -228,14 +338,16 @@ private:
     }
 
     /**
-     * @brief 处理键盘输入
+     * @brief 处理键盘输入（改进版）
      * 
      * @param key 按下的键字符
+     * @param target_linear_vel 目标线速度（输出参数）
+     * @param target_angular_vel 目标角速度（输出参数）
      */
-    void processKeyInput(const std::string& key) {
+    void processKeyInput(const std::string& key, double& target_linear_vel, double& target_angular_vel) {
         if (key.empty()) {
             // 无按键时的处理逻辑
-            handleNoKeyInput();
+            handleNoKeyInput(target_linear_vel, target_angular_vel);
             return;
         }
 
@@ -249,72 +361,150 @@ private:
 
         if (machine_type_ == "JetRover_Acker") {
             // 阿克曼机器人控制逻辑
-            handleAckermannControl(key);
+            handleAckermannControl(key, target_linear_vel, target_angular_vel);
         } else {
             // 差速驱动机器人控制逻辑
-            handleDifferentialControl(key);
+            handleDifferentialControl(key, target_linear_vel, target_angular_vel);
         }
     }
 
     /**
-     * @brief 处理差速驱动机器人控制
+     * @brief 处理差速驱动机器人控制（改进版）
+     * 
+     * @param key 按下的键字符
+     * @param target_linear_vel 目标线速度（输出参数）
+     * @param target_angular_vel 目标角速度（输出参数）
      */
-    void handleDifferentialControl(const std::string& key) {
+    void handleDifferentialControl(const std::string& key, double& target_linear_vel, double& target_angular_vel) {
         if (key == "w") {
-            control_linear_vel_ = linear_velocity_;
-            control_angular_vel_ = 0.0;
+            target_linear_vel = linear_velocity_;
+            target_angular_vel = 0.0;
         } else if (key == "s") {
-            control_linear_vel_ = -linear_velocity_;
-            control_angular_vel_ = 0.0;
+            target_linear_vel = -linear_velocity_;
+            target_angular_vel = 0.0;
         } else if (key == "a") {
-            control_angular_vel_ = angular_velocity_;
-            control_linear_vel_ = 0.0;
+            target_angular_vel = angular_velocity_;
+            target_linear_vel = 0.0;
         } else if (key == "d") {
-            control_angular_vel_ = -angular_velocity_;
+            target_angular_vel = -angular_velocity_;
+            target_linear_vel = 0.0;
+        } else if (key == " ") {  // 空格键：紧急停止
+            target_linear_vel = 0.0;
+            target_angular_vel = 0.0;
             control_linear_vel_ = 0.0;
+            control_angular_vel_ = 0.0;
+            RCLCPP_WARN(this->get_logger(), "紧急停止！");
         }
     }
 
     /**
-     * @brief 处理阿克曼机器人控制
+     * @brief 处理阿克曼机器人控制（改进版）
+     * 
+     * @param key 按下的键字符
+     * @param target_linear_vel 目标线速度（输出参数）
+     * @param target_angular_vel 目标角速度（输出参数）
      */
-    void handleAckermannControl(const std::string& key) {
+    void handleAckermannControl(const std::string& key, double& target_linear_vel, double& target_angular_vel) {
         if (key == "w") {
-            control_linear_vel_ = linear_velocity_;
+            target_linear_vel = linear_velocity_;
         } else if (key == "s") {
-            control_linear_vel_ = -linear_velocity_;
+            target_linear_vel = -linear_velocity_;
         } else if (key == "a") {
-            control_angular_vel_ = angular_velocity_;
+            target_angular_vel = angular_velocity_;
         } else if (key == "d") {
-            control_angular_vel_ = -angular_velocity_;
+            target_angular_vel = -angular_velocity_;
+        } else if (key == " ") {  // 空格键：紧急停止
+            target_linear_vel = 0.0;
+            target_angular_vel = 0.0;
+            control_linear_vel_ = 0.0;
+            control_angular_vel_ = 0.0;
+            RCLCPP_WARN(this->get_logger(), "紧急停止！");
         }
     }
 
     /**
-     * @brief 处理无按键输入情况
+     * @brief 处理无按键输入情况（改进版）
+     * 
+     * @param target_linear_vel 目标线速度（输出参数）
+     * @param target_angular_vel 目标角速度（输出参数）
      */
-    void handleNoKeyInput() {
+    void handleNoKeyInput(double& target_linear_vel, double& target_angular_vel) {
         if (machine_type_ == "JetRover_Acker") {
             // 阿克曼机器人：空闲计数，达到阈值后停止
             idle_count_++;
             if (idle_count_ > 5) {
-                control_linear_vel_ = 0.0;
-                control_angular_vel_ = 0.0;
+                target_linear_vel = 0.0;
+                target_angular_vel = 0.0;
                 idle_count_ = 0;
             }
         } else {
             // 差速驱动机器人：立即停止旋转，保持线速度
-            control_angular_vel_ = 0.0;
+            target_angular_vel = 0.0;
+            // 线速度保持不变，实现惯性滑行
         }
+    }
+
+    /**
+     * @brief 速度平滑处理函数
+     * 
+     * @param target_linear_vel 目标线速度
+     * @param target_angular_vel 目标角速度
+     * @param acceleration 线加速度限制 (m/s²)
+     * @param angular_acceleration 角加速度限制 (rad/s²)
+     */
+    void smoothVelocity(double target_linear_vel, double target_angular_vel,
+                       double acceleration, double angular_acceleration) {
+        // 计算时间步长（假设100Hz控制频率）
+        const double dt = 0.01;  // 10ms，对应100Hz控制频率
+        
+        // 线速度平滑处理
+        double linear_diff = target_linear_vel - control_linear_vel_;
+        double max_linear_change = acceleration * dt;
+        
+        if (std::abs(linear_diff) > max_linear_change) {
+            control_linear_vel_ += (linear_diff > 0 ? max_linear_change : -max_linear_change);
+        } else {
+            control_linear_vel_ = target_linear_vel;
+        }
+        
+        // 角速度平滑处理
+        double angular_diff = target_angular_vel - control_angular_vel_;
+        double max_angular_change = angular_acceleration * dt;
+        
+        if (std::abs(angular_diff) > max_angular_change) {
+            control_angular_vel_ += (angular_diff > 0 ? max_angular_change : -max_angular_change);
+        } else {
+            control_angular_vel_ = target_angular_vel;
+        }
+    }
+
+    /**
+     * @brief 平滑停止函数
+     * 
+     * @param acceleration 线减速度限制 (m/s²)
+     * @param angular_acceleration 角减速度限制 (rad/s²)
+     */
+    void smoothStop(double acceleration, double angular_acceleration) {
+        RCLCPP_INFO(this->get_logger(), "执行平滑停止...");
+        
+        // 逐步减速到零（超快响应：更低的停止阈值）
+        while ((std::abs(control_linear_vel_) > 0.002 || std::abs(control_angular_vel_) > 0.005) 
+               && rclcpp::ok()) {
+            smoothVelocity(0.0, 0.0, acceleration, angular_acceleration);
+            publishVelocityIfChanged();
+            std::this_thread::sleep_for(10ms);
+        }
+        
+        RCLCPP_INFO(this->get_logger(), "平滑停止完成");
     }
 
     /**
      * @brief 发布速度指令（仅在速度变化时发布）
      */
     void publishVelocityIfChanged() {
-        // 检查速度是否有变化
-        bool linear_changed = std::abs(control_linear_vel_ - last_published_linear_) > 0.001;
-        bool angular_changed = std::abs(control_angular_vel_ - last_published_angular_) > 0.001;
+        // 检查速度是否有变化（超快响应：更敏感的发布阈值）
+        bool linear_changed = std::abs(control_linear_vel_ - last_published_linear_) > 0.0001;
+        bool angular_changed = std::abs(control_angular_vel_ - last_published_angular_) > 0.0002;
         
         if (linear_changed || angular_changed || control_angular_vel_ != 0.0) {
             auto twist = std::make_unique<geometry_msgs::msg::Twist>();
@@ -355,17 +545,22 @@ private:
     }
 
     /**
-     * @brief 显示控制说明
+     * @brief 显示控制说明（改进版）
      */
     void printControlInstructions() {
         std::cout << "\n=============================================\n";
-        std::cout << "        智能车键盘控制说明\n";
+        std::cout << "        智能车键盘控制说明（改进版）\n";
         std::cout << "=============================================\n";
         std::cout << "移动方向：\n";
         std::cout << "            w (前进)\n";
         std::cout << "    a (左转)   s (后退)   d (右转)\n";
         std::cout << "\n特殊按键：\n";
+        std::cout << "    空格键 : 紧急停止\n";
         std::cout << "    CTRL-C : 退出控制程序\n";
+        std::cout << "\n改进特性：\n";
+        std::cout << "    • 速度平滑：避免速度突变\n";
+        std::cout << "    • 紧急停止：按空格键立即停止\n";
+        std::cout << "    • 终端恢复：程序异常退出时自动恢复终端设置\n";
         std::cout << "=============================================\n\n";
     }
 

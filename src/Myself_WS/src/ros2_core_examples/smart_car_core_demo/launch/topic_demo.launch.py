@@ -1,12 +1,9 @@
-# 智能车话题示例启动文件
-# 启动车速发布和订阅节点
-
+# 修正后的topic_demo.launch.py
 from launch import LaunchDescription
 from launch_ros.actions import Node
 
 def generate_launch_description():
     return LaunchDescription([
-        # 车速发布节点
         Node(
             package='smart_car_core_demo',
             executable='speed_publisher',
@@ -14,11 +11,18 @@ def generate_launch_description():
             output='screen'
         ),
         
-        # 车速订阅节点（简化版）
         Node(
             package='smart_car_core_demo',
-            executable='speed_subscriber_simple',
-            name='speed_subscriber_simple',
+            executable='speed_subscribermy',
+            name='speed_subscribermy',
             output='screen'
         ),
+        
+        Node(  # ✅ 修正：使用Node，不是None
+            package='ros_robot_controller',
+            executable='ros_robot_controller',
+            name='ros_robot_controller',
+            output='screen',
+            parameters=[{'imu_frame': 'imu_link'}]
+        )
     ])

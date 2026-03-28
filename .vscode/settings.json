@@ -13,5 +13,6 @@
     ],
     "editor.defaultFormatter": "xaver.clang-format",
     "editor.formatOnSave": true,
-    "editor.fontSize": 22
+    "editor.fontSize": 22,
+    "C_Cpp.default.compilerPath": "/usr/bin/gcc"
 }
