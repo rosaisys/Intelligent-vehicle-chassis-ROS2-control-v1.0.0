@@ -1,9 +1,11 @@
 #include <chrono>
 #include <atomic>
 #include <iostream>
+#include <iomanip>
 #include <memory>
 #include <thread>
 #include <functional>
+#include <cmath>
 
 #include "geometry_msgs/msg/twist.hpp"
 #include "rclcpp/rclcpp.hpp"
@@ -174,119 +176,269 @@ public:
     void runControlLoop() {
         KeyboardInput keyboard;
         
-            } else {
-                // 阿克曼机器人控制逻辑
-                if (key == "w") {
-                    count_              = 0;
-                    control_linear_vel_ = LIN_VEL_;
-                } else if (key == "a") {
-                    count_               = 0;
-                    control_angular_vel_ = ANG_VEL_;
-                } else if (key == "d") {
-                    count_               = 0;
-                    control_angular_vel_ = -ANG_VEL_;
-                } else if (key == "s") {
-                    count_              = 0;
-                    control_linear_vel_ = -LIN_VEL_;
-                } else if (key.empty()) {
-                    // 空闲计数，达到阈值后自动停止
-                    count_++;
-                    if (count_ > 5) {
-                        count_ = 0;
-                        if (control_angular_vel_ != 0) {
-                            control_angular_vel_ = 0.0;
-                            control_linear_vel_  = 0.0;
-                        }
-                    }
-                } else {
-                    count_ = 0;
-                    if (key == "\x03") {  // CTRL-C
-                        break;
-                    }
-                }
-            }
+        RCLCPP_INFO(this->get_logger(), "开始键盘控制，按CTRL-C退出...");
 
-            // 创建并发布Twist消息
-            auto twist       = std::make_shared<geometry_msgs::msg::Twist>();
-            twist->linear.x  = control_linear_vel_;
-            twist->linear.y  = 0.0;
-            twist->linear.z  = 0.0;
+        while (rclcpp::ok() && !should_stop_) {
+            std::string key = keyboard.getKey();
+            
+            // 处理键盘输入
+            processKeyInput(key);
+            
+            // 发布速度指令（仅在速度变化时发布，减少网络负载）
+            publishVelocityIfChanged();
+            
+            // 控制循环频率：100Hz
+            std::this_thread::sleep_for(10ms);
+        }
+
+        // 退出前发送停止指令
+        publishStopCommand();
+        RCLCPP_INFO(this->get_logger(), "控制循环已停止");
+    }
+
+    /**
+     * @brief 请求停止控制循环
+     */
+    void stop() {
+        should_stop_ = true;
+    }
+
+private:
+    /**
+     * @brief 根据机器类型配置速度参数
+     */
+    void configureSpeedParameters() {
+        if (machine_type_ == "JetRover_Acker") {
+            // 阿克曼转向机器人参数
+            linear_velocity_ = 0.2;  // 线速度：0.2 m/s
+            // 阿克曼转向角速度计算：v = ω * R，R = L / tan(δ)
+            // 假设转向角δ=0.628 rad (36度)，轴距L=0.213m
+            angular_velocity_ = linear_velocity_ / (0.213 / std::tan(0.628));
+            RCLCPP_INFO(this->get_logger(), 
+                       "配置为阿克曼转向模式，线速度: %.2f m/s, 角速度: %.2f rad/s",
+                       linear_velocity_, angular_velocity_);
+        } else {
+            // 麦克纳姆轮/差速驱动机器人参数（默认）
+            linear_velocity_ = 0.2;   // 线速度：0.2 m/s
+            angular_velocity_ = 0.5;  // 角速度：0.5 rad/s
+            RCLCPP_INFO(this->get_logger(), 
+                       "配置为差速驱动模式，线速度: %.2f m/s, 角速度: %.2f rad/s",
+                       linear_velocity_, angular_velocity_);
+        }
+    }
+
+    /**
+     * @brief 处理键盘输入
+     * 
+     * @param key 按下的键字符
+     */
+    void processKeyInput(const std::string& key) {
+        if (key.empty()) {
+            // 无按键时的处理逻辑
+            handleNoKeyInput();
+            return;
+        }
+
+        if (key == "\x03") {  // CTRL-C
+            should_stop_ = true;
+            return;
+        }
+
+        // 重置空闲计数器
+        idle_count_ = 0;
+
+        if (machine_type_ == "JetRover_Acker") {
+            // 阿克曼机器人控制逻辑
+            handleAckermannControl(key);
+        } else {
+            // 差速驱动机器人控制逻辑
+            handleDifferentialControl(key);
+        }
+    }
+
+    /**
+     * @brief 处理差速驱动机器人控制
+     */
+    void handleDifferentialControl(const std::string& key) {
+        if (key == "w") {
+            control_linear_vel_ = linear_velocity_;
+            control_angular_vel_ = 0.0;
+        } else if (key == "s") {
+            control_linear_vel_ = -linear_velocity_;
+            control_angular_vel_ = 0.0;
+        } else if (key == "a") {
+            control_angular_vel_ = angular_velocity_;
+            control_linear_vel_ = 0.0;
+        } else if (key == "d") {
+            control_angular_vel_ = -angular_velocity_;
+            control_linear_vel_ = 0.0;
+        }
+    }
+
+    /**
+     * @brief 处理阿克曼机器人控制
+     */
+    void handleAckermannControl(const std::string& key) {
+        if (key == "w") {
+            control_linear_vel_ = linear_velocity_;
+        } else if (key == "s") {
+            control_linear_vel_ = -linear_velocity_;
+        } else if (key == "a") {
+            control_angular_vel_ = angular_velocity_;
+        } else if (key == "d") {
+            control_angular_vel_ = -angular_velocity_;
+        }
+    }
+
+    /**
+     * @brief 处理无按键输入情况
+     */
+    void handleNoKeyInput() {
+        if (machine_type_ == "JetRover_Acker") {
+            // 阿克曼机器人：空闲计数，达到阈值后停止
+            idle_count_++;
+            if (idle_count_ > 5) {
+                control_linear_vel_ = 0.0;
+                control_angular_vel_ = 0.0;
+                idle_count_ = 0;
+            }
+        } else {
+            // 差速驱动机器人：立即停止旋转，保持线速度
+            control_angular_vel_ = 0.0;
+        }
+    }
+
+    /**
+     * @brief 发布速度指令（仅在速度变化时发布）
+     */
+    void publishVelocityIfChanged() {
+        // 检查速度是否有变化
+        bool linear_changed = std::abs(control_linear_vel_ - last_published_linear_) > 0.001;
+        bool angular_changed = std::abs(control_angular_vel_ - last_published_angular_) > 0.001;
+        
+        if (linear_changed || angular_changed || control_angular_vel_ != 0.0) {
+            auto twist = std::make_unique<geometry_msgs::msg::Twist>();
+            twist->linear.x = control_linear_vel_;
+            twist->linear.y = 0.0;
+            twist->linear.z = 0.0;
             twist->angular.x = 0.0;
             twist->angular.y = 0.0;
             twist->angular.z = control_angular_vel_;
-
-            // 优化：仅在速度变化或角速度非零时发布
-            if (last_x_ != control_linear_vel_ || last_z_ != control_angular_vel_ || control_angular_vel_ != 0) {
-                publisher_->publish(*twist);
-            }
-
-            // 更新上一次速度值
-            last_x_ = control_linear_vel_;
-            last_z_ = control_angular_vel_;
-
-            // 小延迟防止CPU过度使用
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-            std::cout << "\r[发送指令] 线速度: " << twist->linear.x << " m/s | 角速度: " << twist->angular.z << " rad/s"
-                      << std::flush;
+            
+            publisher_->publish(*twist);
+            
+            // 更新最后发布的速度值
+            last_published_linear_ = control_linear_vel_;
+            last_published_angular_ = control_angular_vel_;
+            
+            // 显示当前速度
+            std::cout << "\r[控制指令] 线速度: " << std::fixed << std::setprecision(2) 
+                      << twist->linear.x << " m/s | 角速度: " 
+                      << twist->angular.z << " rad/s        " << std::flush;
         }
-                // 退出前发送停止指令
-        auto message       = std::make_shared<geometry_msgs::msg::Twist>();
-        message->linear.x  = 0.0;
-        message->linear.y  = 0.0;
-        message->linear.z  = 0.0;
-        message->angular.x = 0.0;
-        message->angular.y = 0.0;
-        message->angular.z = 0.0;
-        publisher_->publish(*message);
-
-        RCLCPP_INFO(this->get_logger(), "遥操作控制节点正在关闭");
-        
-        // auto message         = geometry_msgs::msg::Twist();
-        // message.linear.x  = 0.3;  // 设置线速度为0.1 m/s
-        // message.linear.y  = 0.0;
-        // message.linear.z  = 0.0;
-        // message.angular.x = 0.0;
-        // message.angular.y = 0.0;
-        // message.angular.z = 0.0;  // 设置角速度为0.0 rad/s
-        // publisher_->publish(message);
-
-        // 打印日志
-        RCLCPP_INFO(this->get_logger(),
-                    "发布车速度指令：线速度=%.2f m/s, 角速度=%.2f rad/s",
-                    message.linear.x,
-                    message.angular.z);
     }
+
+    /**
+     * @brief 发布停止指令
+     */
+    void publishStopCommand() {
+        auto stop_twist = std::make_unique<geometry_msgs::msg::Twist>();
+        stop_twist->linear.x = 0.0;
+        stop_twist->linear.y = 0.0;
+        stop_twist->linear.z = 0.0;
+        stop_twist->angular.x = 0.0;
+        stop_twist->angular.y = 0.0;
+        stop_twist->angular.z = 0.0;
+        
+        publisher_->publish(*stop_twist);
+        RCLCPP_INFO(this->get_logger(), "已发送停止指令");
+    }
+
+    /**
+     * @brief 显示控制说明
+     */
+    void printControlInstructions() {
+        std::cout << "\n=============================================\n";
+        std::cout << "        智能车键盘控制说明\n";
+        std::cout << "=============================================\n";
+        std::cout << "移动方向：\n";
+        std::cout << "            w (前进)\n";
+        std::cout << "    a (左转)   s (后退)   d (右转)\n";
+        std::cout << "\n特殊按键：\n";
+        std::cout << "    CTRL-C : 退出控制程序\n";
+        std::cout << "=============================================\n\n";
+    }
+
+    // ROS2发布者：用于发布速度指令
     rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr publisher_;
-    rclcpp::TimerBase::SharedPtr                            timer_;
-    std::string                                             machine_type_;
-    double                                                  LIN_VEL_;
-    double                                                  ANG_VEL_;
-    double                                                  control_linear_vel_;
-    double                                                  control_angular_vel_;
-    double                                                  last_x_;
-    double                                                  last_z_;
-    int                                                     count_;
+    
+    // 机器类型和速度参数
+    std::string machine_type_;
+    double linear_velocity_;
+    double angular_velocity_;
+    
+    // 控制变量
+    double control_linear_vel_;
+    double control_angular_vel_;
+    double last_published_linear_;
+    double last_published_angular_;
+    int idle_count_;
+    
+    // 控制标志
+    std::atomic<bool> should_stop_;
 };
 
-int main(int argc, char *argv[]) {
+/**
+ * @brief 主函数：ROS2节点入口点
+ * 
+ * 功能：
+ *   1. 初始化ROS2上下文
+ *   2. 创建速度控制节点
+ *   3. 在单独线程中运行控制循环
+ *   4. 处理ROS2回调
+ *   5. 清理资源
+ */
+int main(int argc, char* argv[]) {
+    // 初始化ROS2
     rclcpp::init(argc, argv);
-    const char *host_env   = std::getenv("HOST");
-    std::string robot_name = host_env ? std::string(host_env) : "default_robot";
-    RCLCPP_INFO(rclcpp::get_logger("main"), "启动遥操作控制，机器人: %s", robot_name.c_str());
-
-    // 创建遥操作控制节点
-    auto node = std::make_shared<TeleopControl>("teleop_key_control", robot_name);
-
-    // 在单独线程中运行控制循环
-    std::thread control_thread([node]() { node->runControlLoop(); });
-
-    // 旋转节点（处理回调，如果有的话）
-    rclcpp::spin(node);
-
-    // 等待控制线程完成
-    control_thread.join();
-
-    rclcpp::spin(std::make_shared<SpeedPublisher>());
+    
+    // 获取机器人名称（从环境变量或使用默认值）
+    const char* host_env = std::getenv("HOST");
+    std::string robot_name = host_env ? std::string(host_env) : "smart_car";
+    
+    RCLCPP_INFO(rclcpp::get_logger("main"), 
+                "启动智能车速度控制节点，机器人: %s", 
+                robot_name.c_str());
+    
+    try {
+        // 创建速度控制节点（使用智能指针管理）
+        auto speed_node = std::make_shared<SpeedPublisher>(robot_name);
+        
+        // 在单独线程中运行控制循环
+        std::thread control_thread([speed_node]() {
+            speed_node->runControlLoop();
+        });
+        
+        // 主线程：处理ROS2回调（如果有的话）
+        rclcpp::spin(speed_node);
+        
+        // 请求停止控制循环
+        speed_node->stop();
+        
+        // 等待控制线程结束
+        if (control_thread.joinable()) {
+            control_thread.join();
+        }
+        
+        RCLCPP_INFO(rclcpp::get_logger("main"), "控制节点正常关闭");
+        
+    } catch (const std::exception& e) {
+        RCLCPP_ERROR(rclcpp::get_logger("main"), 
+                    "控制节点异常: %s", e.what());
+        return 1;
+    }
+    
+    // 清理ROS2资源
     rclcpp::shutdown();
     return 0;
 }
