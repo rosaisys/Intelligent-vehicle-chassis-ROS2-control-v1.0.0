@@ -452,6 +452,7 @@ class SpeedPublisher : public rclcpp::Node {
         } else {
             // 差速驱动机器人：立即停止旋转，保持线速度
             target_angular_vel = 0.0;
+            target_linear_vel  = 0.0;
             // 线速度保持不变，实现惯性滑行
         }
     }

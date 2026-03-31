@@ -116,24 +116,24 @@ class SpeedSubscriber : public rclcpp::Node {
 
     /**
      * @brief 紧急停止所有电机
-     * 
+     *
      * 在接收到关闭信号时调用此方法停止所有电机
      */
     void emergencyStop() {
         RCLCPP_INFO(this->get_logger(), "执行紧急停止，停止所有电机...");
-        
+
         // 创建停止消息
         auto stop_msg = ros_robot_controller_msgs::msg::MotorsState();
         for (int i = 1; i <= 4; ++i) {
             auto motor_state = ros_robot_controller_msgs::msg::MotorState();
-            motor_state.id = i;
-            motor_state.rps = 0.0;
+            motor_state.id   = i;
+            motor_state.rps  = 0.0;
             stop_msg.data.push_back(motor_state);
         }
-        
+
         // 使用现有发布者发布停止指令
         motor_publisher_->publish(stop_msg);
-        
+
         RCLCPP_INFO(this->get_logger(), "已发布停止指令到所有4个电机");
     }
 
@@ -192,7 +192,7 @@ class SpeedSubscriber : public rclcpp::Node {
     rclcpp::Publisher<ros_robot_controller_msgs::msg::MotorsState>::SharedPtr motor_publisher_;
 };
 
-int main(int argc, char *argv[]) {
+int main(int argc, char* argv[]) {
     rclcpp::init(argc, argv);
 
     // 使用智能指针创建节点
@@ -209,7 +209,7 @@ int main(int argc, char *argv[]) {
 
     RCLCPP_INFO(node->get_logger(), "速度订阅节点运行中...");
     RCLCPP_INFO(node->get_logger(), "按Ctrl+C停止节点并停止电机");
-    
+
     try {
         rclcpp::spin(node);
     } catch (const std::exception& e) {
@@ -221,10 +221,10 @@ int main(int argc, char *argv[]) {
     // 节点停止时执行紧急停止
     RCLCPP_INFO(node->get_logger(), "节点停止，执行紧急停止...");
     node->emergencyStop();
-    
+
     // 等待一段时间确保停止消息被发送
     std::this_thread::sleep_for(100ms);
-    
+
     rclcpp::shutdown();
     RCLCPP_INFO(node->get_logger(), "节点已关闭");
 
